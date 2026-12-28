@@ -1,98 +1,108 @@
-# GitHub PR Code Reviewer
+# AI Code Reviewer 
 
-An automated pull request code reviewer built with FastAPI and Python. When a pull request is opened or updated on GitHub, a webhook triggers a local FastAPI server that fetches the PR diff, sends it to an AI model for structured code review, and logs the line-by-line review feedback in the terminal.
+A GitHub App that reviews new pull requests with an LLM. The webhook returns immediately and a Celery worker runs the review. 
 
-## Features
+## How it works
 
-- **Webhook Integration:** Listens to GitHub `pull_request` webhook events via FastAPI.
-- **Line-Numbered Diff Parsing:** Automatically numbers diff lines so the AI can reference exact file lines.
-- **Structured AI Review:** Uses OpenAI-compatible structured JSON outputs (e.g., Groq / OpenAI) to flag bugs, security flaws, and logic errors.
-- **Extensible:** Currently prints reviews to the terminal and can be easily extended to post inline review comments directly back onto the GitHub PR.
+    GitHub PR opened
+      -> FastAPI: verify signature, deduplicate (PostgreSQL)
+      -> Redis queue
+      -> Celery worker: fetch diff for that commit, call Groq model, print JSON
 
----
-
-## Prerequisites
+## Requirements
 
 - Python 3.10+
-- [ngrok](https://ngrok.com) (to expose your local FastAPI server to GitHub webhooks)
-- A GitHub account with a test repository
-- An API key for your LLM provider (e.g., Groq or OpenAI)
+- Docker with Compose
+- ngrok
+- Groq API key
+- A GitHub App with:
+  - Permissions: Pull requests (read and write), Contents (read)
+  - Event: Pull request
+  - Webhook URL: `https://<ngrok-host>/webhooks/github`, with a secret
 
----
+Install the App on a test repository and keep its private key outside the project.
 
-## Setup & Installation
+## Setup
 
-### 1. Clone the Repository & Install Dependencies
+    python -m venv .venv
+    source .venv/bin/activate        # Windows: .venv\Scripts\activate
+    pip install -r requirements.txt
+    setup .env
+    docker compose up -d
+    python init_db.py
 
-```bash
-git clone https://github.com/himanshu427-droid/Agentic-AI-Pull-Request-Reviewer.git
-cd Agentic-AI-Pull-Request-Reviewer
 
-# Create and activate a virtual environment
-python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+## Configuration (`.env`)
 
-# Install required packages
-pip install -r requirements.txt
-```
+| Variable | Purpose |
+|---|---|
+| `GITHUB_APP_ID` | App ID |
+| `GITHUB_PRIVATE_KEY_PATH` | Path to the `.pem` file |
+| `GITHUB_WEBHOOK_SECRET` | Same secret as in the App settings |
+| `GROQ_API_KEY` | Groq API key |
+| `GROQ_MODEL` | Defaults to `gpt-6-luna` |
+| `DATABASE_URL` | `postgresql+psycopg://user:password@localhost:5432/appdb` |
+| `REDIS_URL` | `redis://localhost:6379/0` |
 
-### 2. Configure Environment Variables
+The database user, password and name must match your Compose file.
 
-Create a `.env` file in the root directory and configure the required credentials:
+## Run
 
-```env
-# GitHub App Credentials
-GITHUB_APP_ID=your_github_app_id
-GITHUB_WEBHOOK_SECRET=your_webhook_secret
-GITHUB_PRIVATE_KEY_PATH=path/to/your-app.private-key.pem
+Use three terminals:
 
-# LLM Configuration (e.g., Groq)
-GROQ_API_KEY=your_groq_api_key
-GROQ_MODEL=openai/gpt-oss-120b
-```
+    celery -A celery_app worker --loglevel=info --pool=solo
+    uvicorn main:app --port 8000
+    ngrok http 8000
 
-*(Note: Ensure `.env`, `.venv/`, and your `.pem` private key file are listed in `.gitignore`.)*
+Then open a pull request in the test repository.
 
-### 3. Start the Local Server & ngrok Tunnel
+## Test
 
-1. Start your local FastAPI server:
-   ```bash
-   uvicorn main:app --reload
-   ```
-   *(By default, this runs on `http://127.0.0.1:8000`.)*
+With PostgreSQL running and `.env` filled in:
 
-2. In a separate terminal, start an ngrok tunnel pointing to port `8000`:
-   ```bash
-   ngrok http 8000
-   ```
-   Copy the generated HTTPS forwarding URL (e.g., `https://ngrok-free.app`).
+    pytest test_reliability.py
 
-### 4. Create and Configure the GitHub App
+The tests create and delete their own rows. Use a development database.
 
-1. Go to **GitHub Settings** > **Developer settings** > **GitHub Apps** > **New GitHub App**.
-2. Fill in the basic details:
-   - **GitHub App name:** Choose a unique name (e.g., `local-pr-reviewer`).
-   - **Homepage URL:** `https://github.com` (or your repo URL).
-   - **Webhook URL:** `<your-ngrok-url>/webhooks/github` (update this to match your FastAPI route).
-   - **Webhook secret:** Match the `GITHUB_WEBHOOK_SECRET` in your `.env` file.
-3. Set **Repository permissions**:
-   - **Pull requests:** `Read & write` (or `Read-only` while testing terminal output).
-   - **Contents:** `Read-only`.
-4. Under **Subscribe to events**, check **Pull request**.
-5. Click **Create GitHub App**, generate and download a **Private key** (`.pem`), and copy the **App ID** into your `.env` file.
-6. Go to **Install App** on the left sidebar and install it onto your **test repository**.
+## Project layout
 
----
+| File | Role |
+|---|---|
+| `main.py` | Webhook endpoint |
+| `tasks.py` | Celery task, retries, status changes |
+| `celery_app.py` | Celery settings |
+| `db.py` | Table, claims and leases |
+| `init_db.py` | Creates or upgrades the table |
+| `review.py` | Review flow |
+| `github_client.py` | GitHub API calls |
+| `llm.py` | Prompt and OpenAI call |
+| `config.py` | Environment settings |
 
-## Usage
+## Event states
 
-1. Ensure both `uvicorn` and `ngrok` are running.
-2. Create a new branch, make code changes, and **open a Pull Request** in your connected test repository.
-3. Watch your FastAPI terminal output—you will see the incoming webhook event, diff processing logs, and the AI-generated code review comments printed in the console.
+| Status | Meaning |
+|---|---|
+| `pending` | Recorded, not yet confirmed in the queue |
+| `queued` | Waiting for a worker or a retry |
+| `running` | Claimed by a worker |
+| `done` | Finished, or skipped because the PR had newer commits |
+| `failed` | Could not be published or reviewed |
 
----
+Redelivering a webhook from the App's **Recent Deliveries** page republishes a `failed` event, or one stuck in `pending` (over 60 s), `running` (over 330 s) or `queued` (over 20 mins).
 
-## Future Extensions
+## V0->V1
+- Added celery worker for handling reviews
+- Postgres for storing these events, ensuring atomic events for pull requests
 
-- **Post Comments to GitHub:** Use `PyGithub` or the GitHub REST API (`POST /repos/{owner}/{repo}/pulls/{pull_number}/reviews`) to publish the parsed JSON review comments directly onto the PR diff lines.
-- **Background Tasks:** Offload LLM calls to FastAPI `BackgroundTasks` so webhook responses return `202 Accepted` immediately without risking GitHub's 10-second webhook timeout.
+## Known limitations
+
+- Diffs over 60,000 characters (after line numbering) are truncated.
+- No automatic recovery of stuck events and no database migration tool.
+- A crash can cause a review to run twice.
+- Celery time limits do not work with the Windows `solo` pool; use WSL or Docker.
+
+## Security
+
+- Never commit `.env` or `.pem` files.
+- Keep PostgreSQL and Redis bound to `127.0.0.1`.
+- PR diffs are sent to OpenAI. Do not install the App on repositories where that is not allowed.
