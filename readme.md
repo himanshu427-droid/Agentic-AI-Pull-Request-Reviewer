@@ -1,4 +1,4 @@
-# AI Code Reviewer 
+# AI Pull Request Reviewer 
 
 A GitHub App that reviews new pull requests with an LLM. The webhook returns immediately and a Celery worker runs the review. 
 
