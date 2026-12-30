@@ -8,7 +8,7 @@ from sqlalchemy.exc import OperationalError
 
 import db
 from celery_app import app
-from review import run_review
+import reviewer_service
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ def review_pr(self, event_id: int, deferrals: int = 0) -> None:
     log.info("Reviewing event %s, attempt %s", event_id, self.request.retries + 1)
 
     try:
-        run_review(event.installation_id, event.repo, event.pr_number, event.head_sha)
+        reviewer_service.run_review(event.installation_id, event.repo, event.pr_number, event.head_sha)
     except Exception as exc:
         retry = is_transient(exc) and self.request.retries < self.max_retries
         owned = db.finish_run(event_id, event.run_version, "queued" if retry else "failed")
