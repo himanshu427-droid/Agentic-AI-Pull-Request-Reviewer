@@ -75,10 +75,11 @@ The tests create and delete their own rows. Use a development database.
 | `celery_app.py` | Celery settings |
 | `db.py` | Table, claims and leases |
 | `init_db.py` | Creates or upgrades the table |
-| `review.py` | Review flow |
+| `reviewer_service.py` | Script for fetching and reviewing diff and posting comments |
+| `multiagent_reviewer.py` | Langgraph multi-agent reviewer |
 | `github_client.py` | GitHub API calls |
-| `llm.py` | Prompt and OpenAI call |
 | `config.py` | Environment settings |
+
 
 ## Event states
 
