@@ -8,6 +8,8 @@ A GitHub App that reviews new pull requests with an LLM. The webhook returns imm
       -> FastAPI: verify signature, deduplicate (PostgreSQL)
       -> Redis queue
       -> Celery worker: fetch diff for that commit, call Groq model, print JSON
+      -> Langgraph agents give reviews and comments of diff
+      -> Findings are merged and posted as comments On PR
 
 ## Requirements
 
@@ -90,16 +92,14 @@ The tests create and delete their own rows. Use a development database.
 
 Redelivering a webhook from the App's **Recent Deliveries** page republishes a `failed` event, or one stuck in `pending` (over 60 s), `running` (over 330 s) or `queued` (over 20 mins).
 
-## V0->V1
-- Added celery worker for handling reviews
-- Postgres for storing these events, ensuring atomic events for pull requests
+## V1->V2
+- Added langgraph multi-agent review 
+- Storing findings, merging, processing and posting as comments to PR
 
 ## Known limitations
 
-- Diffs over 60,000 characters (after line numbering) are truncated.
-- No automatic recovery of stuck events and no database migration tool.
-- A crash can cause a review to run twice.
-- Celery time limits do not work with the Windows `solo` pool; use WSL or Docker.
+- Currently giving similar overlapping findings by seperate agents
+- Limitations of groq model(stopping due to token, length, etc.)
 
 ## Security
 
