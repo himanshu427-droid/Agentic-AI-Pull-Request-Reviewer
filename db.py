@@ -71,10 +71,12 @@ def claim_for_enqueue(event_id: int) -> bool:
     return _claim(event_id, condition, "pending") is not None
 
 
+
 def claim_for_run(event_id: int):
     condition = or_(events.c.status.in_(("pending", "queued")),
                     _stale("running", RUN_LEASE))
     return _claim(event_id, condition, "running", run_version=events.c.run_version + 1)
+
 
 
 def finish_run(event_id: int, run_version: int, status: str) -> bool:
@@ -83,9 +85,11 @@ def finish_run(event_id: int, run_version: int, status: str) -> bool:
     return _claim(event_id, condition, status) is not None
 
 
+
 def get_event(event_id: int):
     with engine.connect() as conn:
         return conn.execute(select(events).where(events.c.id == event_id)).first()
+
 
 
 def set_status(event_id: int, status: str, only_if: tuple[str, ...]) -> None:

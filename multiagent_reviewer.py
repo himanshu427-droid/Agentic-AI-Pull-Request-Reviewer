@@ -28,6 +28,7 @@ SEVERITY_RANK: dict[Severity, int] = {
 class Finding(BaseModel):
     file: str = Field(description="Relative file path from the diff.")
     line: int = Field(description="Line number in the new file where the issue occurs.")
+    side: Literal["LEFT", "RIGHT"]
     category: str = Field(
         description="Short normalized issue tag, e.g., 'sql-injection', 'high-complexity', 'naming'."
     )
@@ -46,8 +47,10 @@ class ReviewState(TypedDict):
     head_sha: str
     base_sha: str
     diff: str
+    diff_lines: dict
     repo_patterns: str
     findings: Annotated[list[Finding], operator.add]
+    final_findings: Annotated[list[Finding], operator.add]
 
 
 
@@ -93,7 +96,7 @@ def get_llm():
     return ChatGroq(
         model=config.GROQ_MODEL,
         temperature=0,
-        api_key=config.GROQ_API_KEY
+        api_key=config.GROQ_API_KEY,
     )
 
 
@@ -107,12 +110,23 @@ def _run_reviewer(role_prompt: str, state: ReviewState) -> dict:
                 """
                 Return ONLY a valid JSON object.
 
+                Rules:
+                - LEFT refers to the old version of the file.
+                - RIGHT refers to the new version of the file.
+                - For deleted lines, use LEFT and the old line number.
+                - For added lines, use RIGHT and the new line number.
+                - For unchanged context lines, prefer not to report findings unless
+                the changed code directly exposes the issue.
+                - Never invent line numbers or file paths.
+                - Only report findings that are relevant to the pull request changes.
+
                 Required format:
                 {{
                     "findings": [
                         {{
                             "file": "example.py",
                             "line": 10,
+                            "side" : "LEFT",
                             "category": "security",
                             "severity": "high",
                             "message": "Explanation and suggested fix"
@@ -128,6 +142,7 @@ def _run_reviewer(role_prompt: str, state: ReviewState) -> dict:
                 "human",
                 "Repository Patterns:\n{repo_patterns}\n\n"
                 "Git Diff:\n{diff}"
+                "Git diff_lines: \n{diff_lines}"
             )
         ])
 
@@ -135,7 +150,8 @@ def _run_reviewer(role_prompt: str, state: ReviewState) -> dict:
 
         response = chain.invoke({
             "diff": state["diff"],
-            "repo_patterns": state.get("repo_patterns", "")
+            "repo_patterns": state.get("repo_patterns", ""),
+            "diff_lines": state.get("diff_lines", "")
         })
 
         print("AI MESSAGE:", response)
@@ -237,16 +253,13 @@ def merge_findings(state: ReviewState) -> dict:
         if existing is None or SEVERITY_RANK[finding.severity] > SEVERITY_RANK[existing.severity]:
             deduped[key] = finding
 
-    # Sort final output from highest severity to lowest
     sorted_findings = sorted(
         deduped.values(),
         key=lambda f: SEVERITY_RANK[f.severity],
         reverse=True,
     )
-    # Note: Because `findings` uses `operator.add`, returning a list here appends to state["findings"].
-    # If you want `merge_findings` to overwrite `findings`, store the final list in a separate key
-    # like `final_findings: list[Finding]` or use a custom reducer.
-    return {"findings": sorted_findings}
+
+    return {"final_findings": sorted_findings}
 
 
 # --- 5. Build & Compile Graph ---

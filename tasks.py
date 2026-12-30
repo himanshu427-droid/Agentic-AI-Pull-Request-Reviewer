@@ -64,10 +64,10 @@ def review_pr(self, event_id: int, deferrals: int = 0) -> None:
         reviewer_service.run_review(event.installation_id, event.repo, event.pr_number, event.head_sha)
     except Exception as exc:
         retry = is_transient(exc) and self.request.retries < self.max_retries
-        # owned = db.finish_run(event_id, event.run_version, "queued" if retry else "failed")
+        owned = db.finish_run(event_id, event.run_version, "queued" if retry else "failed")
         if retry and owned:
             raise TransientError(str(exc)) from exc
         raise
 
-    # if not db.finish_run(event_id, event.run_version, "done"):
-    #     log.warning("Event %s was taken over; status left unchanged", event_id)
+    if not db.finish_run(event_id, event.run_version, "done"):
+        log.warning("Event %s was taken over; status left unchanged", event_id)

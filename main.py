@@ -30,9 +30,9 @@ def valid_signature(body: bytes, header: str | None) -> bool:
 def record_and_enqueue(values: dict) -> JSONResponse:
     event_id, is_new = db.insert_event(**values)
 
-    # if not is_new and not db.claim_for_enqueue(event_id):
-    #     log.info("Duplicate delivery %s ignored", values["delivery_id"])
-    #     return JSONResponse({"status": "duplicate"}, 200)
+    if not is_new and not db.claim_for_enqueue(event_id):
+        log.info("Duplicate delivery %s ignored", values["delivery_id"])
+        return JSONResponse({"status": "duplicate"}, 200)
 
     try:
         review_pr.delay(event_id)
